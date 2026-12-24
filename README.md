@@ -36,7 +36,7 @@ Spotify y YouTube dependen de servicios externos. La cuenta, los permisos, los l
 
 1. Descarga el DEB de la sección Releases y el archivo SHA256SUMS.
 2. Comprueba la descarga con `sha256sum --ignore-missing -c SHA256SUMS`.
-3. Instala con `sudo apt install ./surco-beta_0.10.0~beta7.1+modos7_amd64.deb`.
+3. Instala con `sudo apt install ./surco-beta_0.10.0.beta7.1+modos7_amd64.deb`.
 4. Abre Surco Beta y elige el modo de uso. Con F1 puedes volver al tutorial.
 5. Al compartir tu música, crea tu usuario y contraseña y guárdalos en un gestor de contraseñas. Copia la dirección desde el servidor para conectar otros equipos.
 
