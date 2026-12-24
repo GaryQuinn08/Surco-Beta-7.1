@@ -1,0 +1,12 @@
+[Unit]
+Description=Surco · Servidor de música
+StartLimitIntervalSec=0
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/surco-beta-servidor run
+Restart=on-failure
+RestartSec=8
+UMask=0077
+NoNewPrivileges=true
+[Install]
+WantedBy=default.target

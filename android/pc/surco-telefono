@@ -1,0 +1,558 @@
+#!/usr/bin/python3
+"""HTTPS bridge for the local Rust server. Supports temporary and persistent servers."""
+import contextlib, hashlib, http.client, http.server, ipaddress, json, os, re
+import select, secrets, socket, ssl, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+
+def local_ip():
+    rows=json.loads(subprocess.check_output(['ip','-j','-4','addr','show','up']))
+    choices=[a['local'] for row in rows for a in row.get('addr_info',[]) if a.get('scope')=='global' and ipaddress.ip_address(a['local']).is_private and not row['ifname'].startswith(('docker','veth','br-','virbr'))]
+    if not choices: raise RuntimeError('Conecta tu PC a una red privada y vuelve a intentarlo.')
+    return choices[0]
+
+# A temporary local handoff. Only an encrypted invitation is sent on the LAN.
+# The access key is shown on the monitor, never sent over the socket.
+ALPHABET='0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+def encode32(data):
+    import base64
+    return base64.b32encode(data).decode().rstrip('=').translate(str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ234567',ALPHABET))
+
+def qr_text(code):
+    fields=code.split('|')
+    if fields[0]=='surco-pc1':
+        ip,port=fields[1][8:].split(':')
+        data=b'\x00'+socket.inet_aton(ip)+int(port).to_bytes(2,'big')
+    else:
+        relay=fields[2].encode('ascii')
+        data=bytes([len(relay)])+relay+bytes.fromhex(fields[1]+fields[3])
+    return 'SURCO3:'+encode32(data+bytes.fromhex(fields[-2]+fields[-1]))
+
+class Pairing:
+    def __init__(self,code,ip,advertise=None):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        self.done=threading.Event()
+        self.used=False
+        self.listener=socket.socket()
+        self.listener.bind((ip,0))
+        self.listener.listen(4)
+        self.listener.settimeout(.4)
+        address=socket.inet_aton(advertise or ip)+self.listener.getsockname()[1].to_bytes(2,'big')
+        seed=address+secrets.token_bytes(8)
+        value=encode32(seed+hashlib.sha256(seed).digest()[:1])
+        self.text=' '.join(value[i:i+4] for i in range(0,24,4))
+        salt=secrets.token_bytes(16)
+        nonce=secrets.token_bytes(12)
+        # The base32 token encodes a private address and 64 bits of randomness.
+        key=hashlib.pbkdf2_hmac('sha256',seed.hex().encode('ascii'),salt,150000,32)
+        self.receipt=secrets.token_bytes(16)
+        body=AESGCM(key).encrypt(nonce,self.receipt+code.encode('ascii'),b'Surco-Pair-1')
+        self.packet=salt+nonce+len(body).to_bytes(2,'big')+body
+        self.until=time.monotonic()+300
+        threading.Thread(target=self.serve,daemon=True).start()
+
+    @staticmethod
+    def receive(conn,length):
+        data=bytearray()
+        while len(data)<length:
+            chunk=conn.recv(length-len(data))
+            if not chunk: break
+            data.extend(chunk)
+        return bytes(data)
+
+    def serve(self):
+        try:
+            while not self.done.is_set() and time.monotonic()<self.until:
+                try: conn,addr=self.listener.accept()
+                except socket.timeout: continue
+                except OSError: break
+                with conn:
+                    if not ipaddress.ip_address(addr[0]).is_private: continue
+                    conn.settimeout(8)
+                    try:
+                        if self.receive(conn,12)!=b'Surco-Pair-1': continue
+                        if self.done.is_set() or time.monotonic()>=self.until: break
+                        conn.sendall(self.packet)
+                        if secrets.compare_digest(self.receive(conn,16),self.receipt):
+                            self.used=True
+                            break
+                    except OSError: pass
+        finally: self.close()
+
+    def close(self):
+        self.done.set()
+        self.listener.close()
+
+class Bridge(http.server.BaseHTTPRequestHandler):
+    def log_message(self,*args): pass
+    def setup(self):
+        self.request.settimeout(25)
+        super().setup()
+    def do_GET(self): self.forward(False)
+    def do_POST(self): self.forward(True)
+    def forward(self,post):
+        if not ipaddress.ip_address(self.client_address[0]).is_private:
+            return self.send_error(403)
+        if getattr(self.server,'account_only',False):
+            if not private_ip(self.client_address[0]) or (post and self.path not in ('/api/login','/api/rescan')) or self.path.startswith('/stream/'):
+                return self.send_error(403)
+        users=getattr(self.server,'users',None)
+        upload=users and post and re.fullmatch(r'/api/upload/(?:mp3|flac|wav|ogg|opus|m4a)',self.path)
+        if self.headers.get('Transfer-Encoding') or len(self.headers.get_all('Content-Length',[]))>1:return self.send_error(400)
+        if post:
+            if not upload and self.path not in ('/api/login','/api/rescan','/api/import','/api/import/status','/api/users','/api/me','/api/room'): return self.send_error(404)
+            if self.headers.get('Origin') or self.headers.get_content_type()!=('application/octet-stream' if upload else 'application/json'): return self.send_error(403)
+        elif not re.fullmatch(r'/api/library|/(audio|stream|cover)/[0-9a-f]{64}',self.path):
+            return self.send_error(404)
+        try: size=int(self.headers.get('Content-Length','0'))
+        except ValueError: return self.send_error(400)
+        if not 0<=size<=(256*1024*1024 if upload else 8192): return self.send_error(413)
+        if self.path in ('/api/import','/api/import/status'):
+            if not getattr(self.server,'imports',None) or not post or self.server.source!='Termux':return self.send_error(404)
+            return self.server.imports.handle(self,size)
+        headers={k:self.headers[k] for k in ('Cookie','Range','Content-Type') if k in self.headers}
+        guest=None
+        if users:
+            route=users.route(self,post,size)
+            if not route:return
+            path,cookie,body,guest,permission=route
+            headers['Cookie']=cookie
+        else:
+            path,body=self.path,self.rfile.read(size) if post else None
+        client=http.client.HTTPConnection('127.0.0.1',self.server.port_rust,timeout=30)
+        try:
+            client.request('POST' if body is not None else 'GET',path,body=body,headers=headers)
+            res=client.getresponse()
+            self.send_response(res.status)
+            self.send_header("X-Surco-Source",self.server.source)
+            if guest:
+                self.send_header("X-Surco-Guest","1")
+                self.send_header("X-Surco-Download","1" if users.allowed(guest,"download") else "0")
+            for k,v in res.getheaders():
+                if k.lower() in ('content-length','content-type','content-range','accept-ranges','set-cookie','cache-control'):
+                    self.send_header(k,v)
+            self.end_headers()
+            while data:=res.read(65536):
+                if guest and not users.allowed(guest,permission):break
+                self.wfile.write(data)
+        except (OSError,http.client.HTTPException): pass
+        finally: client.close()
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads=True
+    def process_request_thread(self,request,client_address):
+        try:
+            request.settimeout(10)
+            request=self.context.wrap_socket(request,server_side=True)
+        except OSError:
+            request.close()
+            return
+        super().process_request_thread(request,client_address)
+
+def private_ip(value):
+    return any(ipaddress.ip_address(value) in ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'))
+
+class Host:
+    def __init__(self,folder,binary,ip,advertise=None,remote=False,profile=None):
+        self.profile=profile or {}
+        self.pair=None
+        self.link=None
+        self.remote=remote
+        self.link_path=Path(binary).with_name('surco-enlace.exe' if os.name=='nt' else 'surco-enlace')
+        if remote:
+            ip='127.0.0.1'
+            advertise=None
+        self.ip=advertise or ip
+        self.server=Server((ip,0),Bridge)
+        self.server.source=self.profile.get("name","PC")
+        self.server.context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.server.context.minimum_version=ssl.TLSVersion.TLSv1_2
+        with (contextlib.nullcontext(profile['directory']) if profile else tempfile.TemporaryDirectory()) as tmp:
+            crt=Path(tmp)/'pc.pem'
+            key=Path(tmp)/'key.pem'
+            if not crt.exists() and not key.exists():
+                subprocess.run(['openssl','req','-x509','-nodes','-newkey','rsa:2048','-days','7300' if profile else '30','-subj','/CN=Surco','-addext','subjectAltName=IP:'+self.ip,'-keyout',str(key),'-out',str(crt)],check=True,stderr=subprocess.DEVNULL)
+            self.server.context.load_cert_chain(crt,key)
+            pin=hashlib.sha256(ssl.PEM_cert_to_DER_cert(crt.read_text())).hexdigest()
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0))
+            port=sock.getsockname()[1]
+        self.server.port_rust=port
+        if profile:
+            here=Path(__file__).resolve().parent
+            sys.path[:0]=[str(here),str(here/'vendor'),str(here.parent/'lib'/'surco')]
+            from surco_import import Imports
+            self.server.imports=Imports(profile,port)
+            from surco_users import Users
+            self.server.users=Users(profile,port,self.server.imports.owner)
+        password=self.profile.get('password') or secrets.token_hex(24)
+        self.proc=subprocess.Popen([str(binary),'--server','--port',str(port),str(folder)],env={**os.environ,'SURCO_PASSWORD':password},stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        self.url='https://%s:%s'%(self.ip,self.server.server_port)
+        self.code='surco-pc1|'+self.url+'|'+pin+'|'+password
+        self.running=False
+        self.lan=None
+    def stop_lan(self):
+        if self.lan:
+            self.lan.shutdown()
+            self.lan.server_close()
+            self.lan=None
+        if self.profile.get('directory'):
+            with contextlib.suppress(OSError):
+                (Path(self.profile['directory'])/'lan.json').unlink()
+    def sync_lan(self):
+        if not self.profile.get('directory'): return
+        root=Path(self.profile['directory'])
+        try:
+            marker=root/'lan.enabled'
+            if not marker.is_file() or not (root/'access.json').is_file():
+                if self.lan or (root/'lan.json').exists(): self.stop_lan()
+                return
+            ip=marker.read_text().strip()
+            if not private_ip(ip): raise ValueError()
+            if self.lan and self.lan.server_address[0]==ip: return
+            self.stop_lan()
+            portfile=root/'lan.port'
+            port=int(portfile.read_text()) if portfile.exists() else 0
+            srv=Server((ip,port if 1024<=port<=65535 else 0),Bridge)
+            try:
+                srv.account_only=True
+                for key in ('context','source','port_rust','users'):
+                    setattr(srv,key,getattr(self.server,key))
+                portfile.write_text(str(srv.server_port))
+                threading.Thread(target=srv.serve_forever,daemon=True).start()
+            except Exception:
+                srv.server_close()
+                raise
+            self.lan=srv
+            tmp=root/'lan.json.tmp'
+            tmp.write_text(json.dumps(dict(ip=ip,port=srv.server_port,pid=os.getpid())))
+            tmp.replace(root/'lan.json')
+        except (ValueError,OSError):
+            self.stop_lan()
+    def start(self,cancel=None):
+        cancel=cancel or threading.Event()
+        for _ in range(900):
+            if cancel.is_set(): return
+            if self.proc.poll() is not None: raise RuntimeError('Surco no pudo leer la biblioteca o abrir el puerto.')
+            try:
+                with socket.create_connection(('127.0.0.1',self.server.port_rust),timeout=.25): break
+            except OSError: time.sleep(.1)
+        else: raise RuntimeError('La biblioteca tardó demasiado en abrirse.')
+        if self.remote:
+            token=self.profile.get('token') or secrets.token_hex(24)
+            env={**os.environ,'SURCO_LINK_TOKEN':token}
+            if self.profile:
+                env['SURCO_LINK_SECRET']=self.profile['secret']
+                if self.profile.get('relay'): env['SURCO_RELAY']=self.profile['relay']
+            self.link=subprocess.Popen([str(self.link_path),str(self.server.server_port)],
+                 env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                 stderr=subprocess.DEVNULL,text=True,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+            # Windows select() cannot wait on a child process pipe.
+            import queue
+            lines=queue.Queue(1)
+            def read_endpoint():
+                try: lines.put(self.link.stdout.readline().strip())
+                except (ValueError,OSError): lines.put('')
+            threading.Thread(target=read_endpoint,daemon=True).start()
+            line=''
+            for _ in range(120):
+                if cancel.is_set(): return
+                try:
+                    line=lines.get(timeout=.25)
+                    break
+                except queue.Empty:pass
+            if not re.fullmatch(r'[0-9a-f]{64}\|https://[a-z0-9.-]+/',line):
+                raise RuntimeError('No se pudo iniciar el acceso por Internet. Revisa tu conexión y vuelve a intentarlo.')
+            self.code='surco-pc2|'+line+'|'+token+'|'+self.code.split('|',2)[2]
+        self.running=True
+        threading.Thread(target=self.server.serve_forever,daemon=True).start()
+        self.sync_lan()
+    def close(self):
+        self.stop_lan()
+        if self.pair: self.pair.close()
+        if self.link is not None:
+            self.link.stdin.close()
+            try: self.link.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.link.kill()
+                self.link.wait()
+            self.link.stdout.close()
+        if self.running: self.server.shutdown()
+        self.server.server_close()
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            self.proc.wait(timeout=5)
+
+def main():
+    import gi, qrcode, io
+    gi.require_version('Gtk','3.0')
+    from gi.repository import Gtk, Gdk, GdkPixbuf, GLib
+    folder=Path(sys.argv[1]) if len(sys.argv)>1 else Path(subprocess.check_output(['xdg-user-dir','MUSIC'],text=True).strip())
+    binary=Path(__file__).resolve().with_name('surco')
+    home=Path.home()/'.config'/'surco-servidor'
+    managed=(home/'profile.json').is_file()
+    daemon=binary.with_name('surco-servidor')
+    unit='surco-servidor.service'
+    def control(action):
+        return subprocess.run(['systemctl','--user',action,unit],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
+    if managed:
+        folder=Path(json.loads((home/'profile.json').read_text())['folder'])
+    host=None
+    worker=None
+    cancel=threading.Event()
+    w=Gtk.Window(title='Surco · Conectar teléfono')
+    w.set_resizable(False)
+    w.set_border_width(22)
+    # Opening the server again must never replace the QR or stop an active stream.
+    app=Gtk.Application(application_id='com.surco.Telefono')
+    def present(_):
+        if not w.get_application():
+            app.add_window(w)
+            menu()
+        w.deiconify()
+        w.present()
+    app.connect('activate',present)
+    def confirm_close(window,event):
+        if not host or not host.running or isinstance(host,Invitation): return False
+        dialog=Gtk.MessageDialog(transient_for=window,modal=True,
+            message_type=Gtk.MessageType.QUESTION,buttons=Gtk.ButtonsType.NONE,
+            text='¿Detener el servidor?')
+        dialog.format_secondary_text('Si lo detienes, se cortará la conexión del teléfono y tendrás que vincularlo de nuevo. Puedes minimizar esta ventana para seguir escuchando.')
+        dialog.add_button('Detener servidor',Gtk.ResponseType.ACCEPT)
+        dialog.add_button('Minimizar',Gtk.ResponseType.CANCEL)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        response=dialog.run()
+        dialog.destroy()
+        if response==Gtk.ResponseType.ACCEPT: return False
+        if response==Gtk.ResponseType.CANCEL: window.iconify()
+        return True
+    w.connect('delete-event',confirm_close)
+    css=Gtk.CssProvider()
+    css.load_from_data(b'window {background:#191822;} label {color:#f8f4ff;} button {background:#3e2c55; color:#f8f4ff; border:0; border-radius:16px; padding:10px 15px;} button:hover {background:#604182;} button.primary {background:#654599;}')
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    col=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=11)
+    w.add(col)
+    def label(text):
+        line=Gtk.Label(label=text,justify=Gtk.Justification.CENTER)
+        line.set_max_width_chars(55)
+        line.set_line_wrap(True)
+        col.add(line)
+        return line
+    def button(box,text,cb,primary=False):
+        item=Gtk.Button(label=text)
+        if primary: item.get_style_context().add_class('primary')
+        item.connect('clicked',cb)
+        box.add(item)
+    def page(title):
+        for item in col.get_children(): col.remove(item)
+        label('').set_markup('<span size="x-large" weight="bold" foreground="#d3b1ff">'+title+'</span>')
+    def choose_folder(_):
+        nonlocal folder
+        picker=Gtk.FileChooserNative.new('Carpeta de música',w,Gtk.FileChooserAction.SELECT_FOLDER,'Elegir','Cancelar')
+        if folder.is_dir(): picker.set_current_folder(str(folder))
+        if picker.run()==Gtk.ResponseType.ACCEPT:
+            selected=Path(picker.get_filename())
+            if managed:
+                if subprocess.call([str(daemon),'setup',str(selected),'PC']):
+                    picker.destroy()
+                    return menu('Elige una carpeta de música válida.')
+                if control('is-active'): control('restart')
+            folder=selected
+            menu()
+        picker.destroy()
+    class Invitation:
+        pair=None
+        remote=True
+        running=True
+        def __init__(self,name,code):
+            self.name,self.code=name,code
+        def close(self):
+            if self.pair: self.pair.close()
+    def reveal(name):
+        nonlocal host
+        try:
+            data=json.loads((home/('state.json' if name=='PC' else 'termux.json')).read_text())
+            host=Invitation(name,data['code'])
+            show_qr()
+        except (OSError,KeyError,ValueError):
+            menu('Aún no hay un código disponible. Revisa la conexión.')
+    def change(action):
+        if not control(action): return menu('No se pudo cambiar el servicio de la PC.')
+        menu()
+    def rotate(_):
+        dialog=Gtk.MessageDialog(transient_for=w,modal=True,message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.OK_CANCEL,text='¿Revocar los accesos a la PC?')
+        dialog.format_secondary_text('Todos los teléfonos tendrán que volver a vincular la PC. El acceso a Termux se conserva.')
+        answer=dialog.run()
+        dialog.destroy()
+        if answer!=Gtk.ResponseType.OK: return
+        active=control('is-active')
+        if not control('stop'): return menu('No se pudo detener el servicio.')
+        result=subprocess.call([str(daemon),'rotate'])
+        if active: control('start')
+        menu('Accesos revocados.' if result==0 else 'No se pudo cambiar el código.')
+    def dashboard(message):
+        page('Mis servidores')
+        active=control('is-active')
+        auto=control('is-enabled')
+        online=active and (home/'state.json').exists()
+        status=label(message or ('PC  ·  '+('Disponible' if online else 'Conectando…' if active else 'Detenida')+'  ·  '+folder.name[:28]))
+        if online: button(col,'Mostrar QR de la PC',lambda _:reveal('PC'),True)
+        if (home/'termux.json').is_file(): button(col,'Mostrar QR de Termux',lambda _:reveal('Termux'),True)
+        label('Vincula cada servidor una vez en Android. Puedes cerrar esta ventana y seguir escuchando.')
+        row=Gtk.Box(spacing=6,homogeneous=True)
+        col.add(row)
+        button(row,'Detener PC' if active else 'Iniciar PC',lambda _:change('stop' if active else 'start'))
+        button(row,'Elegir carpeta',choose_folder)
+        button(col,'Inicio automático de la PC  ·  '+('Activado' if auto else 'Desactivado'),lambda _:change('disable' if auto else 'enable'))
+        button(col,'Revocar accesos a la PC',rotate)
+        if not active: button(col,'Abrir sesión temporal solo con Wi-Fi',lambda _:launch(False))
+        w.show_all()
+        def update():
+            if status.get_parent()!=col or not w.get_visible(): return False
+            if active!=control('is-active') or online!=(active and (home/'state.json').exists()):
+                menu()
+                return False
+            return True
+        GLib.timeout_add_seconds(3,update)
+    def menu(message=''):
+        nonlocal host
+        if isinstance(host,Invitation):
+            host.close()
+            host=None
+        if managed: return dashboard(message)
+        page('Tu PC como servidor')
+        label(message or 'Elige cómo iniciar el servidor para Android.')
+        button(col,'Fuera de casa  ·  Datos móviles o Wi-Fi',lambda _:launch(True),True)
+        button(col,'En casa  ·  Solo red local',lambda _:launch(False))
+        button(col,'Carpeta  ·  '+(folder.name[:32] or 'Elegir música'),choose_folder)
+        label('Solo se compartirá la carpeta que elijas.')
+        w.show_all()
+    def launch(remote):
+        nonlocal worker
+        if not folder.is_dir() or folder.resolve() in (Path.home().resolve(),Path('/')):
+            return menu('Elige una carpeta de música válida.')
+        page('Preparando tu biblioteca')
+        label('Conectando a Internet…' if remote else 'Iniciando el servidor local…')
+        spinner=Gtk.Spinner()
+        col.add(spinner)
+        spinner.start()
+        w.show_all()
+        def start():
+            nonlocal host
+            try:
+                host=Host(folder,binary,'127.0.0.1' if remote else local_ip(),remote=remote)
+                host.start(cancel)
+                if not cancel.is_set(): GLib.idle_add(show_qr)
+            except Exception as exc:
+                if host: host.close()
+                host=None
+                GLib.idle_add(menu,str(exc))
+        worker=threading.Thread(target=start)
+        worker.start()
+    def show_qr():
+        saved=isinstance(host,Invitation)
+        page(('Vincular '+host.name) if saved else 'Fuera de casa' if host.remote else 'En casa')
+        label('En Android, abre Servidores → Escanear QR.\n'+
+              ('Funciona con datos móviles o Wi-Fi.' if host.remote else 'Usa la misma red que tu PC.'))
+        qr=qrcode.QRCode(box_size=6,border=4)
+        qr.add_data(qr_text(host.code),optimize=0)
+        qr.make(fit=True)
+        height=Gdk.Display.get_default().get_primary_monitor().get_workarea().height if Gdk.Display.get_default().get_primary_monitor() else 768
+        qr.box_size=max(4,min(9,(height-330)//(qr.modules_count+8)))
+        data=io.BytesIO()
+        qr.make_image().save(data,format='PNG')
+        loader=GdkPixbuf.PixbufLoader.new_with_type('png')
+        loader.write(data.getvalue())
+        loader.close()
+        image=Gtk.Image.new_from_pixbuf(loader.get_pixbuf())
+        col.add(image)
+        def toggle(item):
+            image.set_visible(not image.get_visible())
+            item.set_label('Ocultar QR' if image.get_visible() else 'Mostrar QR')
+        def manual(_):
+            try:
+                if host.pair: host.pair.close()
+                pair=Pairing(host.code,local_ip() if host.remote else host.ip)
+                host.pair=pair
+            except ImportError:
+                status.set_text('Instala python3-cryptography para usar el código corto.\nTambién puedes usar Copiar código completo.')
+                return
+            except Exception:
+                status.set_text('Sin conexión local. Usa Copiar código completo y\npégalo en Android sin escribir una clave.')
+                return
+            dialog=Gtk.Dialog(title='Vincular sin cámara',transient_for=w,modal=True)
+            dialog.set_resizable(False)
+            content=dialog.get_content_area()
+            content.set_border_width(18)
+            content.set_spacing(15)
+            def line(text):
+                item=Gtk.Label(label=text,justify=Gtk.Justification.CENTER)
+                content.add(item)
+                return item
+            line('Conecta el teléfono al Wi-Fi de la PC.\nEn Surco, abre Servidores → Introducir código.')
+            code=line('')
+            code.set_markup('<span font_family="monospace" size="x-large" weight="bold" foreground="#d3b1ff">'+pair.text+'</span>')
+            code.set_selectable(True)
+            progress=line('')
+            line('Escribe los seis grupos. No necesitas otra clave.\nDeja esta ventana abierta hasta terminar.')
+            dialog.add_button('Cerrar',Gtk.ResponseType.CLOSE)
+            def tick():
+                left=max(0,int(pair.until-time.monotonic()))
+                if pair.done.is_set() or not left:
+                    code.set_text('Código recibido' if pair.used else 'Código vencido')
+                    progress.set_text('Comprueba la conexión en Android.' if pair.used else 'Cierra y vuelve a abrir para generar otro código.')
+                    return False
+                progress.set_text('Código privado  ·  %d min %02d s'%(left//60,left%60))
+                return True
+            tick()
+            def schedule():
+                if not dialog.get_visible():return False
+                return tick()
+            GLib.timeout_add(500,schedule)
+            dialog.show_all()
+            dialog.run()
+            pair.close()
+            dialog.destroy()
+        row=Gtk.Box(spacing=8,homogeneous=True)
+        col.add(row)
+        button(row,'Ocultar QR',toggle)
+        button(row,'Vincular sin cámara',manual,True)
+        status=label(('Código privado de '+host.name+'  ·  Se conserva al reiniciar.' if host.name=='PC' else 'Código guardado de Termux  ·  El teléfono servidor debe estar encendido.') if saved else folder.name[:30]+'  ·  '+('Internet · Enlace cifrado' if host.remote else host.url)+'\nMantén esta ventana abierta. El código es privado.')
+        row=Gtk.Box(spacing=8,homogeneous=True)
+        col.add(row)
+        def copy(item):
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(host.code,-1)
+            item.set_label('Código copiado')
+            status.set_text('En Android, pega el código completo en Introducir código.\nNo necesitas una clave adicional.')
+        button(row,'Copiar código completo',copy)
+        if saved: button(row,'Volver',lambda _:menu())
+        else: button(row,'Detener servidor',lambda _:w.destroy())
+        w.show_all()
+        if not saved: GLib.timeout_add_seconds(3,check)
+    def check():
+        nonlocal host
+        if host is None: return False
+        if host.proc.poll() is None and (host.link is None or host.link.poll() is None): return True
+        host.close()
+        host=None
+        menu('Se cerró la conexión. Vuelve a iniciar el servidor.')
+        return False
+    try:
+        app.run(['surco-telefono'])
+    finally:
+        cancel.set()
+        if worker: worker.join()
+        if host: host.close()
+if __name__=='__main__':
+    # An already running launcher from before single-instance support may
+    # still own the phone session. Bring it forward without rotating its QR.
+    if os.environ.get('DISPLAY') and not os.environ.get('WAYLAND_DISPLAY'):
+        try:
+            if subprocess.run(['wmctrl','-F','-a','Surco · Conectar teléfono'],
+                              stderr=subprocess.DEVNULL,timeout=2).returncode==0:
+                sys.exit(0)
+        except (OSError,subprocess.TimeoutExpired): pass
+    try: main()
+    except Exception as exc:
+        subprocess.run(['zenity','--error','--title=Surco','--text='+str(exc)])
+        sys.exit(1)

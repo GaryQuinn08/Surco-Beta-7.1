@@ -1,0 +1,25 @@
+Surco Beta 7.1 para Windows 10 y 11 de 64 bits
+Creador: edgar lopez · Código propio con licencia MIT.
+
+Instalación
+Abre Surco-Beta-7.1-Windows-x64.exe con tu cuenta de Windows. Se instala en tu perfil, separado de Surco estable. Conserva tu música y los datos de la versión estable. El instalador no tiene firma digital. Verifica su origen y su suma SHA-256.
+
+Modos
+Al abrir por primera vez elige Solo recibir, Recibir y compartir o Solo servidor. También puedes cambiarlo en Servidores. En modo servidor la música se comparte sin mantener abierta la ventana; el arranque automático de Windows requiere iniciar sesión. Para Windows Server sin sesión consulta dedicated/GUIA.md.
+
+Acceso a bibliotecas
+En Servidores añade la dirección HTTPS que muestra tu servidor y tu usuario y contraseña. Puedes añadir varias bibliotecas; Todo reúne sus canciones y tus archivos. Descarga únicamente cuando el administrador te haya dado ese permiso. Cada servidor administra sus propias cuentas.
+
+Tu servidor
+Selecciona la carpeta que quieres compartir y crea tus credenciales. Guarda bien el usuario y la contraseña en un gestor de contraseñas. No compartas el acceso de administración; crea usuarios con permisos individuales. El equipo debe permanecer encendido y conectado para servir canciones.
+
+Spotify
+Instala Soloist desde la pantalla de Spotify: se descarga de Spotify, no se redistribuye dentro de este instalador. Necesitas Premium y tu propia clave Soloist. Para biblioteca y controles conecta tu cliente de Spotify Web API según la guía de la app. Las listas, búsqueda interna y controles corresponden a Beta 7.1. El ecualizador de Spotify depende de PipeWire y todavía solo está disponible en Linux; Windows usa salida directa.
+
+Google
+Con el cliente comunitario incluido, pulsa Iniciar sesión con Google y revisa los permisos en el navegador. La disponibilidad para nuevos usuarios depende del estado de verificación del proyecto. No se incluye ninguna sesión personal. Una compilación propia puede configurar su propio cliente. Consulta las limitaciones de la integración en la guía.
+
+Privacidad
+La configuración de bibliotecas está en %LOCALAPPDATA%\SurcoBeta. Spotify y Google guardan sus sesiones dentro del perfil del usuario, en .config/surco-beta y .local/share/com.surco.beta. No compartas estas carpetas. Desinstalar conserva tus datos y música. No publiques credenciales ni copias de tu perfil.
+
+Las licencias de terceros están en TERCEROS.txt, licenses, runtime y yt6.

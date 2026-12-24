@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14141b">
+<meta name="description" content="Tu biblioteca de música personal">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Surco · Tu biblioteca</title>
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <a class="brand" href="/" aria-label="Surco, inicio"><img src="/icon-192.png" alt=""><span>Surco</span></a>
+    <nav aria-label="Secciones">
+      <button class="nav-link active" data-view="library" data-icon="library">Biblioteca</button>
+      <button class="nav-link" data-view="albums" data-icon="album">Álbumes</button>
+      <button class="nav-link" data-view="artists" data-icon="artist">Artistas</button>
+      <button class="nav-link" data-view="favorites" data-icon="heart">Favoritas</button>
+      <button class="nav-link" data-view="offline" data-icon="download">Descargas</button>
+    </nav>
+    <div class="sidebar-bottom">
+      <span class="connection"><span id="connection-dot"></span><span id="connection-label">Conectando…</span></span>
+      <button id="install" class="subtle" data-icon="phone" hidden>Instalar Surco</button>
+      <button id="logout" class="subtle" data-icon="logout" hidden>Cerrar sesión</button>
+    </div>
+  </aside>
+  <main>
+    <header class="top">
+      <a class="brand compact" href="/" aria-label="Surco, inicio"><img src="/icon-192.png" alt=""><span>Surco</span></a>
+      <label class="search" data-icon="search"><input id="search" type="search" placeholder="Buscar canción, artista o álbum" autocomplete="off" aria-label="Buscar canción, artista o álbum"></label>
+      <button id="refresh" class="icon-button bordered" data-icon="refresh" aria-label="Actualizar biblioteca" title="Actualizar biblioteca"></button>
+    </header>
+    <section id="hero" class="hero" aria-labelledby="hero-title">
+      <div class="hero-content">
+        <h1 id="hero-title">Tu biblioteca</h1>
+        <p id="hero-summary">Cargando tu música…</p>
+        <button id="play-all" class="primary" data-icon="play" disabled>Reproducir todo</button>
+      </div>
+      <div class="record" aria-hidden="true"><div class="record-label"></div></div>
+    </section>
+    <section class="collection" aria-labelledby="heading">
+      <div class="section-head">
+        <div><button id="back" class="subtle" data-icon="back" hidden>Volver</button><h2 id="heading">Canciones</h2></div>
+        <span id="count" class="muted"></span>
+      </div>
+      <div id="track-list"></div>
+      <div id="empty" class="empty" hidden></div>
+      <div id="pages" class="pages" hidden>
+        <button id="page-prev" class="subtle" data-icon="back">Anterior</button>
+        <span id="page-label" class="muted"></span>
+        <button id="page-next" class="subtle">Siguiente</button>
+      </div>
+    </section>
+  </main>
+</div>
+<dialog id="login">
+  <form id="login-form">
+    <div class="brand"><img src="/icon-192.png" alt=""><span>Surco</span></div>
+    <h2>Conecta con tu biblioteca</h2>
+    <label for="password">Clave del servidor</label>
+    <input id="password" type="password" placeholder="Introduce tu clave" required autocomplete="current-password">
+    <p id="login-msg" role="status"></p>
+    <button class="primary" type="submit">Entrar</button>
+  </form>
+</dialog>
+<dialog id="help">
+  <div class="dialog-head"><h2>Instalar Surco</h2><button id="help-close" class="icon-button" data-icon="close" aria-label="Cerrar"></button></div>
+  <p>En Android, abre el menú del navegador y elige <strong>Instalar aplicación</strong> o <strong>Añadir a pantalla de inicio</strong>.</p>
+  <p>En iPhone, abre Surco en Safari y elige <strong>Compartir → Añadir a pantalla de inicio</strong>.</p>
+  <p>Surco necesita HTTPS para instalarse desde el teléfono y guardar música sin conexión.</p>
+</dialog>
+<dialog id="queue" aria-labelledby="queue-title">
+  <div class="dialog-head"><h2 id="queue-title">Cola de reproducción</h2><button id="queue-close" class="icon-button" data-icon="close" aria-label="Cerrar"></button></div>
+  <div id="queue-list"></div>
+</dialog>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<footer class="player" aria-label="Reproductor">
+  <div class="now">
+    <div id="now-art" class="art" data-icon="note"></div>
+    <div><div id="now-title">Elige una canción</div><div id="now-artist" class="muted"></div></div>
+  </div>
+  <div class="transport">
+    <div class="controls">
+      <button id="shuffle" class="icon-button" data-icon="shuffle" aria-label="Aleatorio" title="Aleatorio" aria-pressed="false"></button>
+      <button id="prev" class="icon-button" data-icon="prev" aria-label="Anterior" title="Anterior"></button>
+      <button id="toggle" class="icon-button play-toggle" data-icon="play" aria-label="Reproducir" title="Reproducir"></button>
+      <button id="next" class="icon-button" data-icon="next" aria-label="Siguiente" title="Siguiente"></button>
+      <button id="repeat" class="icon-button" data-icon="repeat" aria-label="Repetir lista" title="Repetir lista" aria-pressed="false"></button>
+    </div>
+    <div class="time"><span id="elapsed">0:00</span><input id="seek" type="range" min="0" max="1" value="0" step="any" aria-label="Posición" disabled><span id="duration">0:00</span></div>
+  </div>
+  <div class="extras">
+    <button id="show-queue" class="icon-button" data-icon="queue" aria-label="Ver cola" title="Ver cola"></button>
+    <label id="volume-control" data-icon="volume"><input id="volume" type="range" min="0" max="1" step=".025" value="1" aria-label="Volumen"></label>
+  </div>
+  <audio id="audio" preload="metadata"></audio>
+</footer>
+</body>
+</html>

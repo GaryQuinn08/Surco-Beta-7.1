@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+export HOME=/home/surco
+cd "$HOME"
+exec chpst -u surco "$HOME/.local/bin/surco-beta-servidor" run

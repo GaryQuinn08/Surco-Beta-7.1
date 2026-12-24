@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Surco Beta
+GenericName=Reproductor de música
+Comment=Escucha música local, servidores, Spotify y YouTube Music
+Exec=surco-beta
+Icon=com.surco.Beta
+StartupWMClass=com.surco.Beta
+Categories=AudioVideo;Audio;Player;
+Keywords=sonido;spotify;youtube;streaming;música;beta;
+Terminal=false

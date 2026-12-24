@@ -1,0 +1,180 @@
+#!/usr/bin/python3
+"""Private per-user identity, foreground service and Termux supervisor."""
+import fcntl, json, os, runpy, secrets, signal, subprocess, sys, threading, time
+from pathlib import Path
+
+os.umask(0o077)
+root=Path.home()/'.config'/'surco-beta'
+root.mkdir(mode=0o700, parents=True, exist_ok=True)
+root.chmod(0o700)
+config=root/'profile.json'
+state=root/'state.json'
+here=Path(__file__).resolve().parent
+bridge=runpy.run_path(str(here/'surco-telefono'))
+def write(path, value):
+    tmp=path.with_suffix('.'+secrets.token_hex(8)+'.tmp')
+    with tmp.open('x') as out:
+        json.dump(value,out)
+    tmp.replace(path)
+
+def lock(name):
+    fd=(root/name).open('a')
+    try: fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except BlockingIOError: return None
+    return fd
+
+def setup(folder,name,rotate=False):
+    folder=Path(folder).expanduser().resolve()
+    if not folder.is_dir() or folder in (Path.home(),Path('/')) or root in folder.parents or folder in root.parents or folder==root or name not in ('PC','Termux'):
+        sys.exit('Elige una carpeta de música accesible y un origen válido.')
+    held=lock('settings.lock')
+    if not held: sys.exit('Configuración ocupada.')
+    profile={} if rotate or not config.exists() else json.loads(config.read_text())
+    if not profile:
+        profile=dict(secret=secrets.token_hex(32),token=secrets.token_hex(24),password=secrets.token_hex(24))
+    profile.update(name=name,folder=str(folder))
+    write(config,profile)
+
+def pid():
+    try:
+        p=int((root/'pid').read_text())
+        # Concurrent status readers must not look like an active server.
+        with (root/'service.lock').open('a') as probe:
+            try: fcntl.flock(probe,fcntl.LOCK_SH|fcntl.LOCK_NB)
+            except BlockingIOError: pass
+            else: return None
+        if p>1:
+            os.kill(p,0)
+            return p
+    except (ValueError,OSError): pass
+
+def serve():
+    if (root/'mode').exists() and (root/'mode').read_text().strip()=='receptor': return
+    # A status probe can briefly hold a shared lock during a restart.
+    for _ in range(20):
+        held=lock('service.lock')
+        if held: break
+        time.sleep(.05)
+    else: return
+    if (root/'mode').exists() and (root/'mode').read_text().strip()=='receptor': return
+    state.unlink(missing_ok=True)
+    (root/'pid').write_text(str(os.getpid()))
+    done=threading.Event()
+    for sig in (signal.SIGTERM,signal.SIGINT):
+        signal.signal(sig,lambda *_:done.set())
+    while not done.is_set():
+        host=None
+        try:
+            profile=json.loads(config.read_text())
+            if not Path(profile['folder']).is_dir(): raise OSError()
+            host=bridge['Host'](profile['folder'],here/'surco','127.0.0.1',remote=True,
+                                profile=dict(profile,directory=str(root)))
+            host.start(done)
+            if done.is_set(): break
+            if not profile.get('relay'):
+                settings=lock('settings.lock')
+                if not settings or profile!=json.loads(config.read_text()): raise RuntimeError()
+                profile['relay']=host.code.split('|')[2]
+                write(config,profile)
+                settings.close()
+            write(state,dict(code=host.code,pid=os.getpid(),port=host.server.server_port))
+            print('Servidor disponible.',flush=True)
+            while not done.wait(2) and host.proc.poll() is None and host.link.poll() is None: host.sync_lan()
+        except Exception as e:
+            print('Esperando red o biblioteca ('+type(e).__name__+').',flush=True)
+        finally:
+            state.unlink(missing_ok=True)
+            if host: host.close()
+        done.wait(8)
+    (root/'pid').unlink(missing_ok=True)
+
+def start():
+    if pid(): return
+    with (root/'service.log').open('w') as out:
+        subprocess.Popen([sys.executable,str(Path(__file__).resolve()),'run'],stdin=subprocess.DEVNULL,
+                         stdout=out,stderr=out,start_new_session=True)
+    print('Iniciando Surco.')
+def stop():
+    p=pid()
+    if not p: return
+    os.kill(p,signal.SIGTERM)
+    for _ in range(100):
+        if pid()!=p: return
+        time.sleep(.1)
+    sys.exit('Surco sigue cerrando la biblioteca.')
+
+def active_state():
+    try:
+        data=json.loads(state.read_text())
+        if data.get('pid') and data['pid']==pid():
+            return data
+    except (OSError,ValueError):
+        pass
+    sys.exit('El servidor aún no está disponible. Comprueba status y la conexión.')
+
+def show_code(code, qr):
+    if qr:
+        import shutil
+        if not shutil.which('qrencode'):
+            sys.exit('Instala qrencode para mostrar el QR.')
+        subprocess.run(['qrencode','-t','ANSIUTF8','-m','2'],
+                       input=bridge['qr_text'](code),text=True,check=True)
+    else:
+        print(code)
+
+def accounts(action):
+    runpy.run_path(str(here/'accounts.py'))['accounts'](action,root,active_state,show_code)
+
+action=sys.argv[1] if len(sys.argv)>1 else 'status'
+access=runpy.run_path(str(here/'accounts.py'))
+if action in ('https','https-off'):
+    access['local_link'](root,active_state,action=='https')
+    sys.exit(0)
+if action=='address':
+    print(access['address'](root,active_state()['code']))
+    sys.exit(0)
+if action=='acceso':
+    write(root/'access.json',access['credentials'](root,True))
+    print('Acceso actualizado. Guarda bien tus credenciales.')
+    sys.exit(0)
+if action=='setup' and len(sys.argv)==4:
+    new=access['credentials'](root)
+    setup(*sys.argv[2:])
+    if new: write(root/'access.json',new)
+    sys.exit(0)
+if action in ('receptor','mixto','servidor','manual','pause','resume'):
+    runpy.run_path(str(here/'modes.py'))['control'](action,root,here,setup,start,stop,lock)
+elif action in ('-h','--help','help'):
+    print('''surco-beta-servidor servidor CARPETA | mixto CARPETA | receptor | pause | resume
+surco-beta-servidor setup CARPETA PC|Termux
+surco-beta-servidor run | start | stop | restart | status | code | qr | rotate
+surco-beta-servidor address | https | https-off | acceso | users
+surco-beta-servidor invite NOMBRE [--download] [--upload] [--jam] [--qr]
+surco-beta-servidor permissions NOMBRE [--download] [--upload] [--jam]
+surco-beta-servidor renew NOMBRE [--qr]
+surco-beta-servidor revoke NOMBRE
+Los permisos omitidos se desactivan. El código general y el QR son privados.''')
+elif not config.exists(): sys.exit('Primero configura la carpeta de música.')
+elif action in ('start','restart','run') and (root/'mode').exists() and (root/'mode').read_text().strip()=='receptor':
+    if action!='run': sys.exit('Surco: el modo receptor no permite compartir.')
+elif action=='run': serve()
+elif action=='start': start()
+elif action=='stop': stop()
+elif action=='restart': stop(); start()
+elif action=='rotate':
+    profile=json.loads(config.read_text())
+    setup(profile['folder'],profile['name'],True)
+    if pid(): stop(); start()
+elif action=='status':
+    p=pid()
+    try: data=json.loads(state.read_text())
+    except FileNotFoundError: data={}
+    if not p or data.get('pid')!=p: print('Conectando…' if p else 'Detenido.')
+    else: print('Surco activo.')
+elif action in ('qr','code','users','invite','permissions','renew','revoke'):
+    try:
+        if action in ('qr','code'): show_code(active_state()['code'],action=='qr')
+        else: accounts(action)
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError):
+        sys.exit('No se pudo completar la operación. Revisa el servicio y vuelve a intentarlo.')
+else: sys.exit('Consulta surco-beta-servidor --help.')

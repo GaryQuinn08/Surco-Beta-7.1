@@ -1,0 +1,25 @@
+[package]
+name = "surco-link"
+version = "0.2.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+iroh = { version="=1.7.0", default-features=false, features=["tls-ring"] }
+tokio = {version="1",features=["rt-multi-thread","net","time","macros","sync","io-util"]}
+anyhow="1"
+subtle="2"
+jni={version="0.21",default-features=false}
+
+[profile.release]
+opt-level=1
+lto=false
+strip=true
+panic="abort"
+codegen-units=32
+
+[[bin]]
+name="surco-enlace"
+path="../../src/mobile_host.rs"

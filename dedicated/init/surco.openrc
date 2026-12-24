@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+description="Surco · Servidor personal de música"
+supervisor="supervise-daemon"
+command="/home/surco/.local/bin/surco-beta-servidor"
+command_args="run"
+command_user="surco"
+directory="/home/surco"
+export HOME="/home/surco"
+respawn_delay=8
+depend() {
+    need localmount
+    use net
+}

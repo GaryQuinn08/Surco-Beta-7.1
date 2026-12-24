@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+bin=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/surco
+config="${XDG_CONFIG_HOME:-$HOME/.config}/surco"
+music=''
+if [ "${1:-}" != "--elegir" ] && [ -r "$config/carpeta" ]; then
+    IFS= read -r music < "$config/carpeta" || true
+fi
+if [ ! -d "$music" ]; then
+    initial=$(xdg-user-dir MUSIC 2>/dev/null || true)
+    initial=${initial:-$HOME}
+    if command -v zenity >/dev/null 2>&1; then
+        music=$(zenity --file-selection --directory --title='Elige tu carpeta de música' --filename="$initial/") || exit 0
+    else
+        printf 'Carpeta de música [%s]: ' "$initial"
+        IFS= read -r music
+        music=${music:-$initial}
+    fi
+    if [ ! -d "$music" ]; then
+        printf 'La carpeta no existe.\n' >&2
+        exit 1
+    fi
+    mkdir -p "$config"
+    printf '%s\n' "$music" > "$config/carpeta"
+fi
+printf 'Surco se abrirá en tu navegador. Cierra esta ventana para detenerlo.\n'
+"$bin" --open -- "$music" || {
+    printf 'Pulsa Intro para cerrar.\n'
+    IFS= read -r answer || true
+    exit 1
+}
