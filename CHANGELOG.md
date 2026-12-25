@@ -1,5 +1,14 @@
 # Cambios de Surco Beta 7.1
 
+## Revisión 2026-12-25 (código fuente)
+
+- Selección de carpetas locales con recuperación de la ruta ante errores y acceso desde la biblioteca vacía.
+- Guías web y selector Linux alineados con los nombres de los instaladores de la release 7.1.
+- Pruebas de regresión de rutas con espacios y acentos y enlaces del sitio.
+- Identificación de la revisión local 2026-12-25 en la ventana y mediante `--version`.
+
+## Cambios publicados
+
 - Nueva adaptación Windows x64 con instalador y perfil separados de Surco estable.
 - Android Beta independiente para música local, servidores y descargas; acceso con usuario y contraseña, QR compatible y guía inicial. Sin Spotify ni YouTube Music.
 - Tres modos de uso y configuración de acceso a servidores.

@@ -10,6 +10,8 @@ Puedes empezar con tus archivos o con una búsqueda en YouTube Music. No necesit
 > Surco Beta 7.1 · © 2026 edgar lopez · Licencia MIT. Puedes saltar la guía. Para volver, pulsa F1 o elige Guía de uso en la barra lateral. Busca un tema o recorre los pasos a tu ritmo.
 
 ## Música local
+Puedes elegir cualquier carpeta que tu usuario tenga permiso de leer, incluidos discos externos y unidades de red montadas. En una biblioteca vacía pulsa **Elegir carpeta de música**; después puedes cambiarla desde **Cambiar carpeta → Examinar** o pegar la ruta completa. Se aceptan nombres con espacios y acentos. Si falla la lectura, la ventana conserva la ruta y muestra el error para corregirlo. Elegir una carpeta para escuchar no configura por sí solo el servidor ni la comparte con invitados.
+
 ### Escucha tu primera canción
 Una carpeta le indica a Surco dónde buscar. Puedes escuchar sin Internet y tus archivos permanecen en su ubicación original.
 1. **Elige una carpeta** Pulsa Carpeta local, abajo a la izquierda. Usa Examinar o escribe la ruta. Selecciona la carpeta que contiene la música y pulsa Abrir carpeta.

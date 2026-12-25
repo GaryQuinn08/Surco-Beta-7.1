@@ -93,7 +93,12 @@ La última corrección de Linux pasó 51 pruebas automatizadas y una prueba adic
 ```sh
 cargo test --locked --features desktop --bin surco-beta
 PYTHONPATH=linux python3 -B -m unittest discover -s tests
+cargo test --locked --test music_folder
 ```
+
+## Actualizar las guías web
+
+Con Python y el paquete `markdown` instalado, ejecuta `python3 hosting/sitio.py` desde la raíz del proyecto. El generador actualiza la instalación, la guía y el manual sin sobrescribir la página de inicio. Los instaladores se enlazan a la release de GitHub en lugar de duplicarse en Firebase.
 
 ## Colaborar
 

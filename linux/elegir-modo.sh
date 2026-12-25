@@ -34,7 +34,13 @@ if [ -f "$here/../Cargo.toml" ]; then
     ctl="$HOME/.local/lib/surco-beta/server/surco-servidor"
 else
     command -v apt >/dev/null || { echo 'El escritorio requiere un sistema compatible con DEB. Puedes compilarlo desde las fuentes.';exit 1; }
-    sudo apt install "$here/surco-beta_0.10.0~beta7.1+modos6_amd64.deb"
+    # GitHub normaliza el carácter ~ en los nombres de los archivos publicados.
+    deb="$here/surco-beta_0.10.0.beta7.1+modos7_amd64.deb"
+    if [ ! -f "$deb" ]; then
+        deb="$here/surco-beta_0.10.0~beta7.1+modos7_amd64.deb"
+    fi
+    [ -f "$deb" ] || { echo 'No se encontró el DEB de Surco Beta 7.1 junto al selector. Descárgalo desde Releases.'; exit 1; }
+    sudo apt install "$deb"
     ctl=/usr/lib/surco-beta/server/surco-servidor
 fi
 python3 -I "$ctl" "$mode" "${music:-}"

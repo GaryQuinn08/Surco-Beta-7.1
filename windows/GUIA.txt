@@ -7,6 +7,9 @@ Abre Surco-Beta-7.1-Windows-x64.exe con tu cuenta de Windows. Se instala en tu p
 Modos
 Al abrir por primera vez elige Solo recibir, Recibir y compartir o Solo servidor. También puedes cambiarlo en Servidores. En modo servidor la música se comparte sin mantener abierta la ventana; el arranque automático de Windows requiere iniciar sesión. Para Windows Server sin sesión consulta dedicated/GUIA.md.
 
+Carpeta de música local
+En Biblioteca pulsa Elegir carpeta de música o Cambiar carpeta → Examinar. Puedes usar cualquier carpeta legible por tu usuario, incluidos discos externos y unidades de red montadas. Si falla, revisa el mensaje sin perder la ruta introducida. Elegir una carpeta no la comparte automáticamente.
+
 Acceso a bibliotecas
 En Servidores añade la dirección HTTPS que muestra tu servidor y tu usuario y contraseña. Puedes añadir varias bibliotecas; Todo reúne sus canciones y tus archivos. Descarga únicamente cuando el administrador te haya dado ese permiso. Cada servidor administra sus propias cuentas.
 

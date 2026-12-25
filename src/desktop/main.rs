@@ -39,6 +39,7 @@ const MUTED: Color32 = Color32::from_rgb(177, 170, 194);
 const ACCENT: Color32 = Color32::from_rgb(211, 177, 255);
 const PURPLE: Color32 = Color32::from_rgb(62, 44, 85);
 const APP_ID: &str = "com.surco.Beta";
+const BUILD_LABEL: &str = "Surco Beta 7.1 · revisión 2026-12-25";
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -136,6 +137,7 @@ struct Desktop {
     modes: modes::Modes,
     folder_dialog: bool,
     folder_input: String,
+    folder_error: Option<String>,
     audio: Option<Audio>,
     covers: covers::Covers,
     before_mute: f32,
@@ -223,6 +225,7 @@ impl Desktop {
             modes: modes::Modes::load(),
             folder_dialog: false,
             folder_input: String::new(),
+            folder_error: None,
             audio,
             covers: covers::Covers::new(&cc.egui_ctx, &[], None),
             before_mute: 85.,
@@ -247,7 +250,20 @@ impl Desktop {
         app
     }
 
+    fn show_folder_dialog(&mut self) {
+        // Keep the attempted path when retrying a failed scan, even if another
+        // library is currently loaded.
+        if self.folder_error.is_none() && self.scan.is_none() {
+            self.folder_input = self.config.folder.as_ref()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default();
+        }
+        self.folder_dialog = true;
+    }
+
     fn load_folder(&mut self, path: PathBuf, ctx: &egui::Context) {
+        self.folder_error = None;
+        self.folder_input = path.to_string_lossy().into_owned();
         let (send, receive) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -268,7 +284,9 @@ impl Desktop {
         }
         let (send, receive) = mpsc::channel();
         let ctx = ctx.clone();
-        let initial = self.config.folder.clone().or_else(default_music_folder);
+        let attempted = PathBuf::from(&self.folder_input);
+        let initial = attempted.is_dir().then_some(attempted)
+            .or_else(|| self.config.folder.clone()).or_else(default_music_folder);
         std::thread::spawn(move || {
             let mut command = Command::new("zenity");
             command.args([
@@ -306,7 +324,10 @@ impl Desktop {
                     self.receiver.local = library.songs;
                     self.merge_music(ctx);
                 }
-                Err(error) => self.notice(error),
+                Err(error) => {
+                    self.folder_error = Some(format!("{error}. Comprueba que la carpeta exista, que el disco esté conectado y que tu usuario tenga permiso de lectura."));
+                    self.folder_dialog = true;
+                },
             }
         }
         if let Some(path) = self
@@ -607,29 +628,37 @@ impl Desktop {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label("Selecciona la carpeta que contiene tu música.");
+                ui.label("Elige cualquier carpeta que tu usuario pueda leer.");
+                ui.label("Puede estar en tu PC, un disco externo o una unidad montada.");
+                ui.label("Escanearla no la comparte automáticamente con otros usuarios.");
+                if self.scan.is_some() {
+                    ui.label("Leyendo tu carpeta de música…");
+                }
+                if let Some(error) = &self.folder_error {
+                    ui.add(egui::Label::new(RichText::new(error).color(Color32::from_rgb(255, 150, 150))).wrap());
+                }
                 ui.add(
                     egui::TextEdit::singleline(&mut self.folder_input)
                         .hint_text("/ruta/a/tu/música")
-                        .desired_width(335.0),
+                        .desired_width(440.0),
                 );
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(self.chooser.is_none(), egui::Button::new("Examinar…"))
+                        .add_enabled(self.chooser.is_none() && self.scan.is_none(), egui::Button::new("Examinar…"))
                         .clicked()
                     {
                         self.open_chooser(ctx);
                     }
                     confirm = ui
                         .add_enabled(
-                            !self.folder_input.trim().is_empty(),
+                            !self.folder_input.is_empty() && self.scan.is_none() && self.chooser.is_none(),
                             egui::Button::new("Abrir carpeta"),
                         )
                         .clicked();
                 });
             });
         if confirm {
-            self.load_folder(PathBuf::from(self.folder_input.trim()), ctx);
+            self.load_folder(PathBuf::from(&self.folder_input), ctx);
         }
         self.folder_dialog = open && !confirm;
     }
@@ -764,14 +793,19 @@ fn default_music_folder() -> Option<PathBuf> {
 }
 
 fn main() -> eframe::Result {
-    let folder = std::env::args_os().nth(1).map(PathBuf::from);
+    let argument = std::env::args_os().nth(1);
+    if argument.as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        println!("{BUILD_LABEL}");
+        return Ok(());
+    }
+    let folder = argument.map(PathBuf::from);
     let icon = image::load_from_memory(include_bytes!("../../ui/icon-192.png"))
         .expect("app icon is a valid PNG")
         .into_rgba8();
     let (width, height) = icon.dimensions();
     let viewport = egui::ViewportBuilder::default()
         .with_app_id(APP_ID)
-        .with_title("Surco Beta")
+        .with_title(BUILD_LABEL)
         .with_inner_size([1050.0, 700.0])
         .with_min_inner_size([750.0, 510.0])
         .with_icon(egui::IconData {

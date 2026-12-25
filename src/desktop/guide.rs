@@ -537,15 +537,7 @@ impl Desktop {
             Destination::Go(Section::Spotify) => self.enter_spotify(ctx),
             Destination::Go(section) => self.select(section),
             Destination::Servers => self.receiver.show(ctx),
-            Destination::Folder => {
-                self.folder_input = self
-                    .config
-                    .folder
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default();
-                self.folder_dialog = true;
-            }
+            Destination::Folder => self.show_folder_dialog(),
             Destination::Equalizer => self.eq_open = true,
             Destination::Account => {
                 self.enter_spotify(ctx);

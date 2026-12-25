@@ -209,8 +209,7 @@ impl Desktop {
                     folder.width() - 43.,
                 );
                 if response.clicked() {
-                    self.folder_input = hint;
-                    self.folder_dialog = true;
+                    self.show_folder_dialog();
                 }
             });
     }
@@ -816,6 +815,16 @@ impl Desktop {
             };
             ui.add_space(15.);
             ui.label(RichText::new(empty).color(MUTED));
+            if self.receiver.local.is_empty()
+                && self.scan.is_none()
+                && !queue
+                && self.search.is_empty()
+                && self.section == Section::Library
+                && matches!(self.receiver.filter, receiver::Filter::All | receiver::Filter::Local)
+                && ui.button("Elegir carpeta de música…").clicked()
+            {
+                self.show_folder_dialog();
+            }
             return;
         }
         let columns = area(ui, 33.);
