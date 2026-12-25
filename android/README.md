@@ -1,4 +1,4 @@
-# Surco Beta 7.1 para Android
+# Surco Beta 7.1.1 para Android
 
 Consulta la [guía de servidores](../dedicated/GUIA.md) para vincular la PC y Termux, descargar música y configurar el inicio automático.
 
@@ -26,7 +26,9 @@ En **Servidores** escanea el QR personal de tu administrador o introduce el cód
 
 Instala el APK y abre **Teléfono → Buscar mi música**. Permite que Surco lea el audio. Se muestran las pistas que Android haya registrado como música. Si una pista no aparece, ponla en la carpeta Música del teléfono y pulsa actualizar. Puedes usar **Servidores** sin dar permiso para leer el teléfono.
 
-Toca una canción para reproducirla y después la barra inferior para ver su portada y los controles. El menú de tres puntos incluye las favoritas y la información de la pista. La reproducción continúa en segundo plano. Las portadas se leen de las etiquetas de la canción. Los formatos disponibles dependen del dispositivo.
+En **Teléfono → Carpetas** puedes mostrar toda la música indexada por Android o solo una carpeta. El filtro se recuerda y también se aplica a las pistas locales en Todo; no excluye los servidores ni las descargas. Si la carpeta desaparece, vuelve a elegir Toda la música. No escanea rutas fuera de MediaStore.
+
+Toca una canción para reproducirla y después la barra inferior para ver su portada y los controles. Activa aleatorio o repetición desde el reproductor; el ajuste se recuerda. **Cola** muestra las pistas y permite saltar a otra. **Ecualizador** usa el efecto nativo del teléfono y recuerda las bandas y la activación. Funciona con música local, descargas y servidores si el dispositivo permite el efecto; no requiere Spotify ni YouTube Music. El número de bandas depende del dispositivo. El menú de tres puntos incluye las favoritas y la información de la pista. La reproducción continúa en segundo plano. Las portadas se leen de las etiquetas de la canción. Los formatos disponibles dependen del dispositivo.
 
 ## Compatibilidad
 
@@ -40,6 +42,10 @@ Define JAVA_HOME, ANDROID_NDK_HOME, BUILD_TOOLS (directorio), ANDROID_JAR (andro
 
 ```sh
 cargo test --locked --manifest-path core/Cargo.toml
+# Pruebas Java sin dispositivo (QueueOrderTest y PairingTest):
+javac -d /tmp/surco-tests src/app/surco/player/QueueOrder.java src/app/surco/player/Pairing.java tests/*.java
+java -cp /tmp/surco-tests app.surco.player.QueueOrderTest
+java -cp /tmp/surco-tests app.surco.player.PairingTest
 bash native.sh
 bash build.sh
 ```

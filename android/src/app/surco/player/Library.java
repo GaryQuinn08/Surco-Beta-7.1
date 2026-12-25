@@ -5,6 +5,7 @@ import android.database.Cursor;
 import android.graphics.*;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.MediaStore;
 import android.util.LruCache;
 import android.widget.ImageView;
@@ -35,7 +36,8 @@ final class Library {
   static ArrayList<Song> device(Context c) {
     ArrayList<Song> songs = new ArrayList<>();
     Uri collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
-    String[] fields = {"_id", "title", "artist", "album", "duration", "_size"};
+    String folderColumn = Build.VERSION.SDK_INT >= 29 ? "relative_path" : "_data";
+    String[] fields = {"_id", "title", "artist", "album", "duration", "_size", folderColumn};
     try (Cursor cur =
         c.getContentResolver()
             .query(
@@ -47,8 +49,7 @@ final class Library {
       if (cur != null)
         while (cur.moveToNext()) {
           long id = cur.getLong(0);
-          songs.add(
-              new Song(
+          Song song = new Song(
                   "phone" + id,
                   cur.getString(1),
                   cur.getString(2),
@@ -56,7 +57,12 @@ final class Library {
                   cur.getLong(4),
                   cur.getLong(5),
                   ContentUris.withAppendedId(collection, id),
-                  null));
+                  null);
+          String folder = cur.getString(6);
+          if (folder != null && Build.VERSION.SDK_INT < 29)
+            folder = new File(folder).getParent();
+          song.folder = folder == null ? "" : folder;
+          songs.add(song);
         }
     }
     return songs;

@@ -32,7 +32,14 @@ fn tool(action: &str) -> Command {
     cmd
 }
 pub fn choose(which: &str) -> Option<PathBuf> {
-    let out = tool(which).output().ok()?;
+    choose_at(which, None)
+}
+fn choose_at(which: &str, initial: Option<&Path>) -> Option<PathBuf> {
+    let mut command = tool(which);
+    if let Some(path) = initial {
+        command.arg(plain_path(path));
+    }
+    let out = command.output().ok()?;
     let path = PathBuf::from(
         String::from_utf8(out.stdout)
             .ok()?
@@ -129,11 +136,12 @@ impl ServerPanel {
         });
     }
 }
-fn pick(ctx: &egui::Context) -> Receiver<Option<PathBuf>> {
+fn pick_at(ctx: &egui::Context, initial: Option<PathBuf>) -> Receiver<Option<PathBuf>> {
     let (send, rx) = mpsc::channel();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        let _ = send.send(choose("folder"));
+        let initial = initial.or_else(music_folder);
+        let _ = send.send(choose_at("folder", initial.as_deref()));
         ctx.request_repaint();
     });
     rx
@@ -141,7 +149,10 @@ fn pick(ctx: &egui::Context) -> Receiver<Option<PathBuf>> {
 impl Desktop {
     pub(super) fn open_chooser(&mut self, ctx: &egui::Context) {
         if self.chooser.is_none() {
-            self.chooser = Some(pick(ctx));
+            let attempted = PathBuf::from(&self.folder_input);
+            let initial = attempted.is_dir().then_some(attempted)
+                .or_else(|| self.config.folder.clone());
+            self.chooser = Some(pick_at(ctx, initial));
         }
     }
     pub(super) fn open_server(&mut self, ctx: &egui::Context) {
@@ -226,7 +237,7 @@ impl Desktop {
                     ui.colored_label(ACCENT,if p.ready{"Servidor disponible por Internet"}else if p.running{"Conectando el servidor…"}else{"Solo recibir"});
                     ui.label(RichText::new("Carpeta que quieres compartir").strong().size(16.));
                     ui.label(p.folder.as_ref().map(|s|s.display().to_string()).unwrap_or_else(||"Elige una carpeta de música".into()));
-                    if ui.button("Elegir carpeta").clicked(){p.picker=Some(pick(ctx));}
+                    if ui.button("Elegir carpeta").clicked(){p.picker=Some(pick_at(ctx, p.folder.clone()));}
                     ui.label(RichText::new("Se comparte solo la música de esta carpeta y sus subcarpetas. El servidor se inicia al entrar en Windows y sigue activo al cerrar el reproductor.").color(MUTED).size(12.));
                     ui.horizontal_wrapped(|ui|{
                         if (p.folder!=p.shared || !p.running) && ui.add_enabled(p.folder.is_some(),egui::Button::new(RichText::new(if p.running{"Cambiar carpeta compartida"}else{"Recibir y compartir"}).strong().color(PANEL)).fill(ACCENT)).clicked(){p.run(ctx,"setup");}

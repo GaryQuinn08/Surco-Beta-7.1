@@ -26,3 +26,5 @@ Privacidad
 La configuración de bibliotecas está en %LOCALAPPDATA%\SurcoBeta. Spotify y Google guardan sus sesiones dentro del perfil del usuario, en .config/surco-beta y .local/share/com.surco.beta. No compartas estas carpetas. Desinstalar conserva tus datos y música. No publiques credenciales ni copias de tu perfil.
 
 Las licencias de terceros están en TERCEROS.txt, licenses, runtime y yt6.
+
+Selector de carpetas: al examinar se intenta abrir la última carpeta válida, o la carpeta Música de Windows. En caso de fallo, comprueba la unidad y sus permisos.

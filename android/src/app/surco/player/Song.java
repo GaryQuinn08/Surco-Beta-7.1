@@ -9,6 +9,7 @@ final class Song {
   final long duration, size;
   final Uri uri;
   final Server server;
+  String folder = ""; // Indexed device folder; remote and offline tracks stay unrestricted.
 
   Song(
       String id,

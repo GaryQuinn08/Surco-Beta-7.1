@@ -49,8 +49,10 @@ public final class Home extends Activity {
   ProgressBar line;
   ListView list;
   Rows adapter;
-  Glyph miniPlay, detailPlay, refresh, heart, detailHeart, playAll, repeat;
+  Glyph miniPlay, detailPlay, refresh, heart, detailHeart, playAll, repeat, shuffle;
   Dialog detail;
+  TextView folderChoice;
+  String deviceFolder = "";
   Song last, detailSong;
 
   int dp(float n) {
@@ -223,6 +225,19 @@ public final class Home extends Activity {
           if (type.equals("liked")) p.setStyle(Paint.Style.FILL);
           c.drawPath(path, p);
           break;
+        case "shuffle":
+          c.drawLine(3, 6, 7, 6, p);
+          c.drawLine(7, 6, 17, 18, p);
+          c.drawLine(17, 18, 21, 18, p);
+          c.drawLine(18, 15, 21, 18, p);
+          c.drawLine(18, 21, 21, 18, p);
+          c.drawLine(3, 18, 7, 18, p);
+          c.drawLine(7, 18, 10, 14, p);
+          c.drawLine(14, 10, 17, 6, p);
+          c.drawLine(17, 6, 21, 6, p);
+          c.drawLine(18, 3, 21, 6, p);
+          c.drawLine(18, 9, 21, 6, p);
+          break;
         case "repeat":
           c.drawRoundRect(new RectF(3, 6, 21, 18), 5, 5, p);
           c.drawLine(13, 3, 16, 6, p);
@@ -280,6 +295,7 @@ public final class Home extends Activity {
   public void onCreate(Bundle state) {
     super.onCreate(state);
     servers = Server.saved(this);
+    deviceFolder = getSharedPreferences("prefs", 0).getString("device-folder", "");
     likes.addAll(getSharedPreferences("prefs", 0).getStringSet("likes", Collections.emptySet()));
     root = box(true);
     root.setBackground(background());
@@ -289,7 +305,7 @@ public final class Home extends Activity {
     bar.addView(art(12), lp(37, 37));
     bar.addView(gap(9));
     TextView brandTitle = label("Surco Beta", 22, WHITE, true);
-    brandTitle.setContentDescription("Surco Beta 7.1 · Abrir guía");
+    brandTitle.setContentDescription("Surco Beta 7.1.1 · Abrir guía");
     brandTitle.setOnClickListener(v -> betaGuide());
     bar.addView(brandTitle, flex());
     heart =
@@ -370,6 +386,10 @@ public final class Home extends Activity {
     margin(info, 20, 5);
     info.setOnClickListener(v -> serverOptions());
     root.addView(info, lp(-1, -2));
+    folderChoice = label("", 13, LIGHT, true);
+    margin(folderChoice, 20, 8);
+    folderChoice.setOnClickListener(v -> chooseDeviceFolder());
+    root.addView(folderChoice, lp(-1, -2));
     FrameLayout body = new FrameLayout(this);
     list = new ListView(this);
     list.setDivider(null);
@@ -600,9 +620,15 @@ public final class Home extends Activity {
                   + (metered ? "   ·   Datos móviles" : "")
                   + "    + Añadir   ›"));
     }
+    folderChoice.setVisibility(tab == 0 && !busy ? View.VISIBLE : View.GONE);
+    folderChoice.setText(deviceFolder.isEmpty() ? "Carpetas · Toda la música ›" : "Carpeta · " + deviceFolder + " ›");
     String query = search.getText().toString().trim();
     ArrayList<Song> pool = new ArrayList<>();
-    for (Song s : all) if (!favorites || likes.contains(s.id)) pool.add(s);
+    for (Song s : all) {
+      boolean deviceTrack = !s.remote() && !s.downloaded();
+      boolean inFolder = !deviceTrack || deviceFolder.isEmpty() || s.folder.equals(deviceFolder);
+      if (inFolder && (!favorites || likes.contains(s.id))) pool.add(s);
+    }
     if (query.isEmpty() || pool.isEmpty()) {
       show(pool);
       return;
@@ -619,6 +645,28 @@ public final class Home extends Activity {
                 if (id == viewRevision) show(result);
               });
         });
+  }
+
+  void chooseDeviceFolder() {
+    if (checkSelfPermission(musicPermission()) != PackageManager.PERMISSION_GRANTED) {
+      requestPermissions(new String[] {musicPermission()}, 1);
+      return;
+    }
+    TreeSet<String> available = new TreeSet<>();
+    for (Song song : all)
+      if (!song.remote() && !song.downloaded() && !song.folder.isEmpty()) available.add(song.folder);
+    ArrayList<String> choices = new ArrayList<>();
+    choices.add("");
+    choices.addAll(available);
+    String[] labels = choices.toArray(new String[0]);
+    labels[0] = "Toda la música del teléfono";
+    new AlertDialog.Builder(this).setTitle("Carpetas de música")
+        .setSingleChoiceItems(labels, choices.indexOf(deviceFolder), (dialog, which) -> {
+          deviceFolder = choices.get(which);
+          getSharedPreferences("prefs", 0).edit().putString("device-folder", deviceFolder).apply();
+          filter();
+          dialog.dismiss();
+        }).setNegativeButton("Cancelar", null).show();
   }
 
   void show(List<Song> songs) {
@@ -668,6 +716,9 @@ public final class Home extends Activity {
       intro("Sin resultados", "Prueba con otro título, artista o álbum.");
     } else if (favorites) {
       intro("Aún no hay favoritas", "Abre el menú de una canción para marcarla como favorita.");
+    } else if (tab == 0 && !deviceFolder.isEmpty()) {
+      intro("Sin canciones en esta carpeta", "Prueba otra carpeta o vuelve a mostrar toda tu música.");
+      empty.addView(chip("Cambiar carpeta", true, v -> chooseDeviceFolder()));
     } else if (tab == 2) {
       intro(
           "Lleva tu música contigo",
@@ -905,12 +956,12 @@ public final class Home extends Activity {
   void https() { accountLogin(""); }
 
   void betaGuide() {
-    new AlertDialog.Builder(this).setTitle("Surco Beta 7.1 · Android")
-      .setMessage("Esta edición reproduce música del teléfono y de tus servidores. No incluye Spotify ni YouTube Music.\n\n"
+    new AlertDialog.Builder(this).setTitle("Surco Beta 7.1.1 · Android")
+      .setMessage("Esta edición ligera reproduce música del teléfono y de tus servidores. No incluye Spotify ni YouTube Music.\n\n"
         + "1. En Teléfono pulsa Buscar mi música y permite leer audio. El permiso no es necesario para escuchar servidores.\n\n"
         + "2. En Servidores añade la dirección completa, usuario y contraseña que configuraste en la PC o Termux. Para una invitación antigua usa Código o QR.\n\n"
         + "3. Todo reúne las bibliotecas. Puedes añadir varios servidores y buscar por canción, artista o álbum.\n\n"
-        + "4. Descarga las canciones permitidas y escúchalas en Descargas sin conexión. Fuera de casa usa la dirección remota: el servidor debe seguir encendido.\n\n"
+        + "4. En el reproductor puedes usar aleatorio, repetición, cola y ecualizador (si el equipo lo admite). En Teléfono puedes filtrar por carpeta.\n\n5. Descarga las canciones permitidas y escúchalas en Descargas sin conexión. Fuera de casa usa la dirección remota: el servidor debe seguir encendido.\n\n"
         + "Guarda bien tus credenciales; no publiques tu acceso de administrador. Las favoritas de esta app son locales. Android actúa como receptor; para servir música usa Termux.\n\n"
         + "La Beta tiene sus propios datos y no sustituye Surco estable. Vuelve a esta guía tocando Surco Beta arriba. Creador: edgar lopez.")
       .setPositiveButton("Empezar",(d,w)->getSharedPreferences("prefs",0).edit().putBoolean("beta71-guide",true).apply()).show();
@@ -1265,6 +1316,9 @@ public final class Home extends Activity {
       detailHeart.set(
           likes.contains(s.id) ? "liked" : "heart", likes.contains(s.id) ? LIGHT : WHITE);
       repeat.set("repeat", service.repeat ? LIGHT : MUTED);
+      repeat.setContentDescription(service.repeat ? "Desactivar repetición" : "Activar repetición");
+      shuffle.set("shuffle", service.shuffle ? LIGHT : MUTED);
+      shuffle.setContentDescription(service.shuffle ? "Desactivar aleatorio" : "Activar aleatorio");
     }
     updateTime();
   }
@@ -1290,6 +1344,76 @@ public final class Home extends Activity {
           ui.postDelayed(this, 450);
         }
       };
+
+  void showQueue() {
+    if (service == null) return;
+    List<Song> tracks = service.queueSnapshot();
+    int current = service.queueIndex();
+    String[] names = new String[tracks.size()];
+    for (int i = 0; i < names.length; i++)
+      names[i] = (i == current ? "▶ " : "") + tracks.get(i).title + " · " + tracks.get(i).artist;
+    new AlertDialog.Builder(this).setTitle("Cola de reproducción")
+        .setSingleChoiceItems(names, current, (dialog, which) -> {
+          if (service != null) service.playFromQueue(which, tracks.get(which));
+          dialog.dismiss();
+        }).setNegativeButton("Cerrar", null).show();
+  }
+
+  void showEqualizer() {
+    if (service == null || !service.eqAvailable()) {
+      toast("Reproduce una canción primero. El ecualizador depende del dispositivo.");
+      return;
+    }
+    LinearLayout form = box(true);
+    margin(form, 22, 12);
+    ScrollView scroll = new ScrollView(this);
+    scroll.addView(form);
+    Switch enabled = new Switch(this);
+    enabled.setText("Activar ecualizador");
+    enabled.setChecked(service.eqEnabled());
+    enabled.setOnCheckedChangeListener((button, checked) -> {
+      if (service == null || !service.enableEq(checked)) toast("No se pudo cambiar el ecualizador.");
+    });
+    form.addView(enabled);
+    try {
+      short[] limits = service.eqRange();
+      ArrayList<SeekBar> sliders = new ArrayList<>();
+      for (short i = 0; i < service.eqBands(); i++) {
+        final short band = i;
+        final int freq = service.eqFrequency(i);
+        TextView level = label("", 14, WHITE, false);
+        level.setText(String.format(Locale.ROOT, "%g Hz   ·   %+.1f dB", freq / 1000.0, service.eqLevel(i) / 100.0));
+        form.addView(level);
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(limits[1] - limits[0]);
+        bar.setProgress(service.eqLevel(i) - limits[0]);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+          public void onProgressChanged(SeekBar b, int progress, boolean fromUser) {
+            int value = progress + limits[0];
+            level.setText(String.format(Locale.ROOT, "%g Hz   ·   %+.1f dB", freq / 1000.0, value / 100.0));
+            if (fromUser && service != null) service.setEqLevel(band, freq, value);
+          }
+          public void onStartTrackingTouch(SeekBar b) {}
+          public void onStopTrackingTouch(SeekBar b) {}
+        });
+        form.addView(bar, lp(-1, 40));
+        sliders.add(bar);
+      }
+      form.addView(chip("Restablecer", false, v -> {
+        if (service == null || !service.eqAvailable()) return;
+        try {
+          for (short i = 0; i < sliders.size() && i < service.eqBands(); i++) {
+            if (service.setEqLevel(i, service.eqFrequency(i), 0)) sliders.get(i).setProgress(-limits[0]);
+          }
+        } catch (RuntimeException e) { toast("El ecualizador ya no está disponible."); }
+      }));
+    } catch (RuntimeException e) {
+      toast("El ecualizador no está disponible en este dispositivo.");
+      return;
+    }
+    new AlertDialog.Builder(this).setTitle("Ecualizador").setView(scroll)
+        .setPositiveButton("Cerrar", null).show();
+  }
 
   void details() {
     if (service == null || service.current() == null) return;
@@ -1364,8 +1488,7 @@ public final class Home extends Activity {
             "repeat",
             "Repetir canción",
             v -> {
-              service.repeat = !service.repeat;
-              syncPlayer();
+              service.toggleRepeat();
             });
     controls.addView(repeat, lp(42, 42));
     controls.addView(gap(8));
@@ -1377,9 +1500,18 @@ public final class Home extends Activity {
     controls.addView(gap(12));
     controls.addView(glyph("next", "Siguiente", v -> service.next()), lp(51, 51));
     controls.addView(gap(8));
-    controls.addView(glyph("x", "Detener reproducción", v -> service.finishPlayback()), lp(42, 42));
-    panel.addView(controls, lp(-1, 117));
-    panel.addView(gap(22));
+    shuffle = glyph("shuffle", "Aleatorio", v -> service.setShuffle(!service.shuffle));
+    controls.addView(shuffle, lp(42, 42));
+    panel.addView(controls, lp(-1, 97));
+    LinearLayout actions = box(false);
+    margin(actions, 16, 4);
+    actions.addView(chip("Cola", false, v -> showQueue()), flex());
+    actions.addView(gap(6));
+    actions.addView(chip("Ecualizador", false, v -> showEqualizer()), flex());
+    actions.addView(gap(6));
+    actions.addView(chip("Detener", false, v -> service.finishPlayback()), flex());
+    panel.addView(actions, lp(-1, 52));
+    panel.addView(gap(12));
     detail.setContentView(panel);
     detail.setOnDismissListener(
         d -> {

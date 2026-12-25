@@ -1,5 +1,12 @@
 # Cambios de Surco Beta 7.1
 
+## Revisión multiplataforma 7.1.1 (2026-12-25)
+
+- Android: aleatorio y repetición persistentes, cola navegable, filtro de carpetas indexadas y ecualizador de sesión nativo.
+- Android: sigue siendo receptor ligero, sin Spotify ni YouTube Music, sin administración de servidor ni Jam por ahora.
+- Windows: el diálogo nativo de carpetas recuerda la última ruta válida o la carpeta de música predeterminada; también se aplica al servidor.
+- El ecualizador de Spotify sigue limitado a Linux (PipeWire); la implementación nativa de Windows queda pendiente.
+
 ## Revisión 2026-12-25 (código fuente)
 
 - Selección de carpetas locales con recuperación de la ruta ante errores y acceso desde la biblioteca vacía.

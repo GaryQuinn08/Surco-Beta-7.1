@@ -59,7 +59,7 @@ El ecualizador de Spotify, las teclas multimedia mediante MPRIS y la representac
 4. Autoriza lectura de audio si quieres usar tus archivos. Para servidores no necesitas ese permiso.
 5. Introduce dirección completa, usuario y contraseña, o utiliza una invitación compatible. Las descargas requieren permiso del administrador.
 
-Esta edición Android no incluye Spotify ni YouTube Music. Para convertir un teléfono en servidor, instala Termux y sigue la guía del servidor. [Guía completa de Android](android/README.md).
+Android se mantiene como un receptor ligero, sin Spotify ni YouTube Music. La revisión Android 7.1.1 añade filtro de carpetas indexadas por MediaStore, aleatorio, consulta de la cola y ecualizador nativo dependiente del dispositivo. Las Jams y la administración de servidores continúan en escritorio. Para convertir un teléfono en servidor, instala Termux y sigue la guía del servidor. [Guía completa de Android](android/README.md).
 
 ## Compilar
 

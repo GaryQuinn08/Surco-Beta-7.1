@@ -321,7 +321,7 @@ def manage(op):
         )
 
 
-def picker(op):
+def picker(op, initial=None):
     shell = ct.windll.shell32
     ole = ct.windll.ole32
     ole.CoInitializeEx(None, 2)
@@ -346,6 +346,20 @@ def picker(op):
         browse = Browse()
         browse.title = "Elige una carpeta de música"
         browse.flags = 0x51
+        # BFFM_INITIALIZED: restore the previous folder once the native dialog exists.
+        callback_type = ct.WINFUNCTYPE(ct.c_int, w.HWND, w.UINT, w.LPARAM, w.LPARAM)
+        initial_buffer = ct.create_unicode_buffer(initial) if initial and os.path.isdir(initial) else None
+        send_message = ct.windll.user32.SendMessageW
+        send_message.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
+        send_message.restype = w.LPARAM
+
+        @callback_type
+        def on_browse(hwnd, message, _data, _param):
+            if message == 1 and initial_buffer is not None:
+                send_message(hwnd, 0x467, 1, ct.addressof(initial_buffer)) # BFFM_SETSELECTIONW
+            return 0
+
+        browse.callback = ct.cast(on_browse, ct.c_void_p)
         shell.SHBrowseForFolderW.restype = ct.c_void_p
         item = shell.SHBrowseForFolderW(ct.byref(browse))
         if item:
@@ -396,7 +410,7 @@ def picker(op):
 if __name__ == "__main__":
     op = sys.argv[1]
     if op in ("file", "folder", "music", "google"):
-        picker(op)
+        picker(op, sys.argv[2] if len(sys.argv) > 2 else None)
     elif op == "open":
         if sys.argv[2].startswith("https://"):
             os.startfile(sys.argv[2])

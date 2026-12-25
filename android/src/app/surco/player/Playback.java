@@ -5,6 +5,7 @@ import android.content.*;
 import android.graphics.drawable.Icon;
 import android.media.*;
 import android.media.session.*;
+import android.media.audiofx.Equalizer;
 import android.os.*;
 import java.util.*;
 
@@ -22,7 +23,11 @@ public final class Playback extends Service {
   private MediaPlayer player;
   private Server.Stream stream;
   private final ArrayList<Song> queue = new ArrayList<>();
+  private final ArrayList<Song> originalQueue = new ArrayList<>();
+  private final Random random = new Random();
   private int index;
+  boolean shuffle;
+  private Equalizer equalizer;
   private MediaSession session;
   private AudioManager audio;
   private AudioFocusRequest focus;
@@ -36,6 +41,7 @@ public final class Playback extends Service {
     Song now = current();
     boolean currentRemoved = now != null && now.remote() && now.server.key().equals(removed.key());
     queue.removeIf(s -> s.remote() && s.server.key().equals(removed.key()));
+    originalQueue.removeIf(s -> s.remote() && s.server.key().equals(removed.key()));
     if (currentRemoved) {
       if (queue.isEmpty() || !wantsPlay) finishPlayback();
       else {
@@ -100,6 +106,8 @@ public final class Playback extends Service {
     getSystemService(NotificationManager.class)
         .createNotificationChannel(
             new NotificationChannel(CHANNEL, "Reproducción", NotificationManager.IMPORTANCE_LOW));
+    shuffle = getSharedPreferences("prefs", MODE_PRIVATE).getBoolean("shuffle", false);
+    repeat = getSharedPreferences("prefs", MODE_PRIVATE).getBoolean("repeat", false);
     session = new MediaSession(this, "Surco");
     session.setCallback(
         new MediaSession.Callback() {
@@ -146,8 +154,90 @@ public final class Playback extends Service {
     if (at < 0 || at >= tracks.size()) return;
     queue.clear();
     queue.addAll(tracks);
+    originalQueue.clear();
+    originalQueue.addAll(tracks);
     index = at;
+    if (shuffle) {
+      QueueOrder.startShuffled(queue, index, random);
+      index = 0;
+    }
     prepare();
+  }
+
+  void setShuffle(boolean enabled) {
+    if (enabled == shuffle) return;
+    shuffle = enabled;
+    if (enabled) QueueOrder.shuffle(queue, index, random);
+    else QueueOrder.restore(queue, index, originalQueue);
+    getSharedPreferences("prefs", MODE_PRIVATE).edit().putBoolean("shuffle", shuffle).apply();
+    state();
+  }
+
+  void toggleRepeat() {
+    repeat = !repeat;
+    getSharedPreferences("prefs", MODE_PRIVATE).edit().putBoolean("repeat", repeat).apply();
+    state();
+  }
+
+  List<Song> queueSnapshot() { return new ArrayList<>(queue); }
+  int queueIndex() { return index; }
+  void playFromQueue(int at, Song expected) {
+    if (at >= 0 && at < queue.size() && queue.get(at) == expected) {
+      index = at;
+      prepare();
+    }
+  }
+
+  private void attachEqualizer(MediaPlayer p) {
+    try {
+      equalizer = new Equalizer(0, p.getAudioSessionId());
+      SharedPreferences prefs = getSharedPreferences("prefs", MODE_PRIVATE);
+      short[] limits = equalizer.getBandLevelRange();
+      for (short b = 0; b < equalizer.getNumberOfBands(); b++) {
+        int freq = equalizer.getCenterFreq(b);
+        int gain = prefs.getInt("eq-" + freq, 0);
+        equalizer.setBandLevel(b, (short) Math.max(limits[0], Math.min(limits[1], gain)));
+      }
+      equalizer.setEnabled(prefs.getBoolean("eq-enabled", false));
+    } catch (RuntimeException e) {
+      releaseEqualizer();
+    }
+  }
+
+  private void releaseEqualizer() {
+    if (equalizer != null) {
+      try { equalizer.release(); } catch (RuntimeException ignored) {}
+      equalizer = null;
+    }
+  }
+
+  boolean eqAvailable() { return equalizer != null; }
+  boolean eqEnabled() {
+    try { return equalizer != null && equalizer.getEnabled(); }
+    catch (RuntimeException e) { return false; }
+  }
+  short eqBands() { return equalizer == null ? 0 : equalizer.getNumberOfBands(); }
+  short[] eqRange() { return equalizer.getBandLevelRange(); }
+  int eqFrequency(short band) { return equalizer.getCenterFreq(band); }
+  int eqLevel(short band) { return equalizer.getBandLevel(band); }
+  boolean enableEq(boolean enabled) {
+    if (equalizer == null) return false;
+    try {
+      if (equalizer.setEnabled(enabled) != 0) return false;
+      getSharedPreferences("prefs", MODE_PRIVATE).edit().putBoolean("eq-enabled", enabled).apply();
+      return true;
+    } catch (RuntimeException e) { return false; }
+  }
+  boolean setEqLevel(short band, int frequency, int level) {
+    if (equalizer == null) return false;
+    try {
+      if (band >= equalizer.getNumberOfBands() || equalizer.getCenterFreq(band) != frequency) return false;
+      short[] limits = equalizer.getBandLevelRange();
+      level = Math.max(limits[0], Math.min(limits[1], level));
+      equalizer.setBandLevel(band, (short) level);
+      getSharedPreferences("prefs", MODE_PRIVATE).edit().putInt("eq-" + frequency, level).apply();
+      return true;
+    } catch (RuntimeException e) { return false; }
   }
 
   void next() {
@@ -244,6 +334,7 @@ public final class Playback extends Service {
             if (mp != player) return;
             loading = false;
             ready = true;
+            attachEqualizer(mp);
             if (wantsPlay) resume();
             else state();
           });
@@ -301,6 +392,7 @@ public final class Playback extends Service {
     loading = false;
     wantsPlay = false;
     resumeAfterFocus = false;
+    releaseEqualizer();
     MediaPlayer old = player;
     player = null;
     if (old != null) old.release();
@@ -313,6 +405,7 @@ public final class Playback extends Service {
   void finishPlayback() {
     releasePlayer();
     queue.clear();
+    originalQueue.clear();
     index = 0;
     audio.abandonAudioFocusRequest(focus);
     session.setActive(false);
